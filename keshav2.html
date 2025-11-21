@@ -1,0 +1,304 @@
+<!--
+Smart Event Registration System
+Course: Web Technology (BCS502) - Case Study
+Author: Generated example
+
+INSTRUCTIONS: Save this file as `index.html` and serve via a simple HTTP server
+(such as `python -m http.server 8000`) to allow AJAX fetch to work in all browsers.
+
+This single-file SPA demonstrates:
+- DOM manipulation (getElementById / querySelector / createElement)
+- Form creation & validation (name, email, phone, event selection)
+- JavaScript objects & arrays for events and participants
+- AJAX-style loading of events (fetch + fallback) and mock async registration
+- localStorage persistence for registrations
+- Search/filter for events
+- Simple data visualization (participant count bars)
+
+Deliverables included in comments below: system overview, pseudocode, and code explanation.
+-->
+
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Smart Event Registration System — Demo</title>
+  <style>
+    /* Minimal modern styling */
+    :root{--bg:#f6f8fb;--card:#fff;--accent:#2563eb;--muted:#6b7280}
+    body{font-family:Inter,system-ui,Segoe UI,Roboto,Arial;background:var(--bg);margin:0;padding:24px;color:#0f172a}
+    .container{max-width:1000px;margin:0 auto}
+    header{display:flex;align-items:center;justify-content:space-between;margin-bottom:18px}
+    h1{font-size:20px;margin:0}
+    .controls{display:flex;gap:8px;align-items:center}
+    input,select,button{font-size:14px;padding:8px;border:1px solid #e6e7eb;border-radius:8px}
+    button{background:var(--accent);color:#fff;border:none;cursor:pointer}
+    .grid{display:grid;grid-template-columns:1fr 360px;gap:16px}
+    .card{background:var(--card);padding:14px;border-radius:12px;box-shadow:0 6px 18px rgba(12,23,52,0.06)}
+    .event{border:1px solid #eef2ff;padding:12px;border-radius:10px;margin-bottom:10px}
+    .meta{font-size:13px;color:var(--muted)}
+    .small{font-size:13px;color:var(--muted)}
+    .hidden{display:none}
+    .visual-bar{height:14px;border-radius:10px;background:linear-gradient(90deg, rgba(37,99,235,0.9), rgba(37,99,235,0.5))}
+    .participant-list{max-height:200px;overflow:auto}
+    form{display:flex;flex-direction:column;gap:8px}
+    label{font-size:13px}
+    .success{background:#ecfdf5;border:1px solid #bbf7d0;padding:8px;border-radius:8px;color:#065f46}
+    .error{background:#fff1f2;border:1px solid #fecaca;padding:8px;border-radius:8px;color:#7f1d1d}
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>Smart Event Registration System (Demo)</h1>
+      <div class="controls">
+        <input id="search" placeholder="Search events (name or date)" />
+        <button id="refresh">Refresh</button>
+      </div>
+    </header>
+
+    <div class="grid">
+      <main>
+        <div class="card">
+          <h2 style="margin-top:0">Upcoming Events</h2>
+          <div id="eventsContainer">Loading events...</div>
+        </div>
+
+        <div class="card" style="margin-top:12px">
+          <h3 style="margin:0 0 8px 0">Participant Counts</h3>
+          <div id="visualization"></div>
+        </div>
+      </main>
+
+      <aside>
+        <div class="card">
+          <h3 style="margin-top:0">Register for an Event</h3>
+          <form id="regForm">
+            <label>Name <input id="name" required /></label>
+            <label>Email <input id="email" type="email" required /></label>
+            <label>Phone <input id="phone" required maxlength="15" /></label>
+            <label>Event
+              <select id="eventSelect"></select>
+            </label>
+            <button type="submit">Register</button>
+          </form>
+          <div id="formMsg" class="small" style="margin-top:8px"></div>
+        </div>
+
+        <div class="card" style="margin-top:12px">
+          <h3 style="margin:0 0 8px 0">Participants (Selected Event)</h3>
+          <div id="participants" class="participant-list small">Select an event to view participants.</div>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <script>
+    /**************************************************
+     * System design overview (short)
+     * - events[]: array of event objects {id,name,date,seats,participants[],desc}
+     * - UI: render event cards from events[]; each card has Show More and Register actions
+     * - Registration: validate inputs, then perform a mock asynchronous "POST" (simulated)
+     * - Persistence: store registrations in localStorage so refresh keeps data
+     * - AJAX: attempt to fetch events.json; if fails, fall back to EMBEDDED_EVENTS
+     **************************************************/
+
+    // PSEUDOCODE
+    // loadEvents()
+    //   try fetch('/events.json') -> JSON
+    //   catch -> use EMBEDDED_EVENTS
+    //   renderEvents()
+    // renderEvents(filter)
+    //   clear container; for each event matching filter create card with details and show-more
+    // handleRegistration(form)
+    //   validate fields; if ok, simulate async POST; update event.participants; save to localStorage; update UI
+
+    // ---------------------- Data & Fallback ----------------------
+    const EMBEDDED_EVENTS = [
+      {id:1, name:'Hackathon', date:'2025-03-20', seats:50, participants:[], desc:'24-hour coding challenge with prizes.'},
+      {id:2, name:'AI Workshop', date:'2025-04-05', seats:40, participants:[], desc:'Intro to ML and hands-on labs.'},
+      {id:3, name:'Tech Talk: Web Trends', date:'2025-05-10', seats:80, participants:[], desc:'Panel discussion on modern web technologies.'}
+    ];
+
+    // In-memory state
+    let events = [];
+    const $eventsContainer = document.getElementById('eventsContainer');
+    const $eventSelect = document.getElementById('eventSelect');
+    const $participants = document.getElementById('participants');
+    const $search = document.getElementById('search');
+    const $visualization = document.getElementById('visualization');
+
+    // ---------------------- Utilities ----------------------
+    function byId(id){ return document.getElementById(id); }
+
+    function saveToLocal(){
+      try{ localStorage.setItem('ser_events', JSON.stringify(events)); }catch(e){ console.warn('localStorage save failed',e); }
+    }
+    function loadFromLocal(){
+      try{ const d = JSON.parse(localStorage.getItem('ser_events')); if(Array.isArray(d)) return d; }catch(e){}
+      return null;
+    }
+
+    // ---------------------- AJAX-ish load ----------------------
+    async function loadEvents(){
+      // Try to fetch events.json from server (AJAX). If not available (e.g. opened via file://), use fallback.
+      try{
+        const resp = await fetch('events.json'); // will succeed if user creates events.json or serves from server
+        if(!resp.ok) throw new Error('Network response not OK');
+        const remote = await resp.json();
+        events = remote.map(e=>({...e, participants: e.participants || []}));
+        console.log('Loaded events from events.json');
+      }catch(err){
+        console.warn('Fetch events failed or not provided; using embedded events', err);
+        const local = loadFromLocal();
+        if(local) events = local;
+        else events = EMBEDDED_EVENTS.map(e=>({...e}));
+      }
+      renderEvents();
+      populateEventSelect();
+      renderVisualization();
+    }
+
+    // ---------------------- Rendering ----------------------
+    function renderEvents(filterText=''){
+      $eventsContainer.innerHTML = '';
+      const q = filterText.trim().toLowerCase();
+      const matched = events.filter(ev=> !q || (ev.name+ev.date+ (ev.desc||'')).toLowerCase().includes(q));
+      if(matched.length===0){ $eventsContainer.innerHTML = '<div class="small">No events found.</div>'; return; }
+      matched.forEach(ev=>{
+        const div = document.createElement('div'); div.className='event';
+        div.innerHTML = `<strong>${ev.name}</strong> <span class="meta">— ${ev.date}</span>
+          <div class="meta">Seats: ${ev.seats} | Registered: ${ev.participants.length}</div>
+          <div class="small" id="desc-${ev.id}">${truncate(ev.desc,120)} <a href="#" data-id="${ev.id}" class="show-more">Show More</a></div>
+          <div style="margin-top:8px"><button data-id="${ev.id}" class="select-event">View Participants</button></div>`;
+        $eventsContainer.appendChild(div);
+      });
+      // attach handlers
+      document.querySelectorAll('.show-more').forEach(a=>a.addEventListener('click', e=>{ e.preventDefault(); toggleDetails(e.target.dataset.id); }));
+      document.querySelectorAll('.select-event').forEach(b=>b.addEventListener('click', e=>{ const id=+e.target.dataset.id; selectEvent(id); }));
+    }
+
+    function truncate(s,n){ if(!s) return ''; return s.length>n? s.slice(0,n)+'...':s; }
+
+    function toggleDetails(id){ const el = document.getElementById('desc-'+id); const ev = events.find(x=>x.id==id); if(!ev) return; if(el.dataset.full==='1'){ el.innerHTML = `${truncate(ev.desc,120)} <a href="#" data-id="${id}" class="show-more">Show More</a>`; el.dataset.full='0'; }
+      else{ el.innerHTML = `${ev.desc} <a href="#" data-id="${id}" class="show-more">Show Less</a>`; el.dataset.full='1'; }
+      // reattach handler
+      el.querySelector('a').addEventListener('click', e=>{ e.preventDefault(); toggleDetails(id); });
+    }
+
+    function populateEventSelect(){
+      $eventSelect.innerHTML = '';
+      events.forEach(ev=>{
+        const opt = document.createElement('option'); opt.value = ev.id; opt.textContent = `${ev.name} — ${ev.date}`; $eventSelect.appendChild(opt);
+      });
+    }
+
+    function selectEvent(id){ const ev = events.find(x=>x.id==id); if(!ev) return; renderParticipants(ev); }
+
+    function renderParticipants(ev){
+      if(!ev) { $participants.textContent='Select an event to view participants.'; return; }
+      if(ev.participants.length===0){ $participants.innerHTML = '<div class="small">No participants yet.</div>'; return; }
+      $participants.innerHTML = ev.participants.map(p=>`<div style="padding:6px;border-bottom:1px solid #f1f5f9"><strong>${escapeHtml(p.name)}</strong><div class="meta">${escapeHtml(p.email)} • ${escapeHtml(p.phone)}</div></div>`).join('');
+    }
+
+    function renderVisualization(){
+      $visualization.innerHTML = '';
+      events.forEach(ev=>{
+        const row = document.createElement('div'); row.style.marginBottom='10px';
+        const label = document.createElement('div'); label.className='small'; label.textContent = `${ev.name} (${ev.participants.length}/${ev.seats})`;
+        const container = document.createElement('div'); container.style.background='#eef2ff'; container.style.borderRadius='8px'; container.style.padding='4px';
+        const bar = document.createElement('div'); bar.className='visual-bar';
+        const pct = Math.min(100, Math.round((ev.participants.length/Math.max(1,ev.seats))*100));
+        bar.style.width = pct + '%';
+        container.appendChild(bar);
+        row.appendChild(label); row.appendChild(container);
+        $visualization.appendChild(row);
+      });
+    }
+
+    // ---------------------- Form handling & validation ----------------------
+    function validateEmail(email){
+      // digit-by-digit careful regex: simplified but robust
+      return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+    }
+    function validatePhone(phone){
+      // allow digits, spaces, +, -
+      return /^[0-9+\-\s]{6,15}$/.test(phone);
+    }
+
+    document.getElementById('regForm').addEventListener('submit', async function(e){
+      e.preventDefault();
+      const name = byId('name').value.trim();
+      const email = byId('email').value.trim();
+      const phone = byId('phone').value.trim();
+      const evId = +byId('eventSelect').value;
+      const msg = byId('formMsg'); msg.className='small'; msg.textContent='';
+      // validate
+      if(!name || !email || !phone){ showFormError('All fields are required.'); return; }
+      if(!validateEmail(email)){ showFormError('Please enter a valid email.'); return; }
+      if(!validatePhone(phone)){ showFormError('Please enter a valid phone (6-15 digits).'); return; }
+      const ev = events.find(x=>x.id===evId);
+      if(!ev) { showFormError('Selected event not found.'); return; }
+      if(ev.participants.length >= ev.seats){ showFormError('Event is full.'); return; }
+      // simulate AJAX POST to server (mock)
+      showFormInfo('Submitting registration...');
+      try{
+        const result = await mockServerRegister(evId, {name,email,phone});
+        // update UI and save
+        ev.participants.push({name,email,phone,ts:Date.now()});
+        saveToLocal();
+        renderEvents($search.value);
+        populateEventSelect();
+        renderVisualization();
+        renderParticipants(ev);
+        showFormSuccess('Registration successful — thanks!');
+        this.reset();
+      }catch(err){ showFormError('Registration failed: '+err.message); }
+    });
+
+    function showFormError(text){ const msg=byId('formMsg'); msg.className='error'; msg.textContent=text; }
+    function showFormSuccess(text){ const msg=byId('formMsg'); msg.className='success'; msg.textContent=text; }
+    function showFormInfo(text){ const msg=byId('formMsg'); msg.className='small'; msg.textContent=text; }
+
+    // A mock server function that simulates asynchronous registration.
+    function mockServerRegister(evId, payload){
+      return new Promise((resolve,reject)=>{
+        // simulate server-side email uniqueness check
+        setTimeout(()=>{
+          const ev = events.find(x=>x.id===evId);
+          if(ev.participants.some(p=>p.email.toLowerCase()===payload.email.toLowerCase())){
+            return reject(new Error('Email already registered for this event.'));
+          }
+          // succeed
+          resolve({ok:true, id:Date.now()});
+        }, 700);
+      });
+    }
+
+    // ---------------------- Small extras ----------------------
+    document.getElementById('refresh').addEventListener('click', ()=>{ loadEvents(); });
+    $search.addEventListener('input', ()=>{ renderEvents($search.value); });
+
+    // Escape helper
+    function escapeHtml(s){ return (s+'').replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":"&#39;"}[c]; }); }
+
+    // ---------------------- Init ----------------------
+    (function init(){ loadEvents(); })();
+
+    // Expose for demo debug
+    window._SER = {events, loadEvents, renderEvents};
+
+    /**********************
+     * Code explanations (short):
+     * - DOM functions: renderEvents uses createElement and innerHTML to create cards. Handlers use data-id attributes.
+     * - Objects: events is an array of objects; each event has participants array.
+     * - AJAX: loadEvents tries fetch('events.json') — to test, create an events.json file with same schema and serve it.
+     * - localStorage: saved under 'ser_events' after registration; loaded on startup if present.
+     * - Validation: regex for email and phone. Duplicate email check is done in mockServerRegister.
+     * - Visualization: simple bar proportional to participants/seats.
+     **********************/
+
+  </script>
+</body>
+</html>
